@@ -514,16 +514,17 @@ class OpenaiRealtimeHandler(AsyncStreamHandler):
         # sends to the stream the stuff put in the output queue by the openai event handler
         # This is called periodically by the fastrtc Stream
 
-        # Handle idle
-        idle_duration = asyncio.get_event_loop().time() - self.last_activity_time
-        if idle_duration > 15.0 and self.deps.movement_manager.is_idle():
-            try:
-                await self.send_idle_signal(idle_duration)
-            except Exception as e:
-                logger.warning("Idle signal skipped (connection closed?): %s", e)
-                return None
+        # Handle idle behavior (only if enabled)
+        if config.IDLE_BEHAVIOR_ENABLED:
+            idle_duration = asyncio.get_event_loop().time() - self.last_activity_time
+            if idle_duration > 15.0 and self.deps.movement_manager.is_idle():
+                try:
+                    await self.send_idle_signal(idle_duration)
+                except Exception as e:
+                    logger.warning("Idle signal skipped (connection closed?): %s", e)
+                    return None
 
-            self.last_activity_time = asyncio.get_event_loop().time()  # avoid repeated resets
+                self.last_activity_time = asyncio.get_event_loop().time()  # avoid repeated resets
 
         return await wait_for_item(self.output_queue)  # type: ignore[no-any-return]
 

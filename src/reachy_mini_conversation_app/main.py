@@ -4,9 +4,21 @@ import os
 import sys
 import time
 import asyncio
+import logging
 import argparse
 import threading
 from typing import Any, Dict, List, Optional
+
+# Suppress spammy media_manager warnings BEFORE importing reachy_mini
+class MediaManagerFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # Block "not initialized" spam
+        if "not initialized" in record.getMessage():
+            return False
+        return True
+
+logging.getLogger("reachy_mini.media.media_manager").addFilter(MediaManagerFilter())
+logging.getLogger("reachy_mini.media").addFilter(MediaManagerFilter())
 
 import gradio as gr
 from fastapi import FastAPI
@@ -44,7 +56,7 @@ def run(
     # Putting these dependencies here makes the dashboard faster to load when the conversation app is installed
     from reachy_mini_conversation_app.moves import MovementManager
     from reachy_mini_conversation_app.console import LocalStream
-    from reachy_mini_conversation_app.openai_realtime import OpenaiRealtimeHandler
+    from reachy_mini_conversation_app.config import config
     from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
     from reachy_mini_conversation_app.audio.head_wobbler import HeadWobbler
 
@@ -63,15 +75,40 @@ def run(
         #   2. Reachy Mini daemon running on localhost (same device)
         #   3. Reachy Mini daemon on local network (same subnet)
 
+        # Determine media backend based on flags
+        use_gstreamer = getattr(args, 'use_gstreamer', False)
+
         if args.wireless_version and not args.on_device:
-            logger.info("Using WebRTC backend for fully remote wireless version")
-            robot = ReachyMini(media_backend="webrtc", localhost_only=False)
+            if use_gstreamer:
+                # Use GStreamer remotely (requires GStreamer on local machine)
+                if args.no_camera:
+                    logger.info("Using GStreamer audio-only backend for remote wireless version")
+                    robot = ReachyMini(media_backend="gstreamer_no_video", localhost_only=False)
+                else:
+                    logger.info("Using GStreamer backend for remote wireless version")
+                    robot = ReachyMini(media_backend="gstreamer", localhost_only=False)
+            else:
+                if args.no_camera:
+                    # No media - robot control only
+                    logger.info("Using no_media backend for remote wireless version (--no-camera)")
+                    robot = ReachyMini(media_backend="no_media", localhost_only=False)
+                else:
+                    logger.info("Using WebRTC backend for fully remote wireless version")
+                    robot = ReachyMini(media_backend="webrtc", localhost_only=False)
         elif args.wireless_version and args.on_device:
-            logger.info("Using GStreamer backend for on-device wireless version")
-            robot = ReachyMini(media_backend="gstreamer")
+            if args.no_camera:
+                logger.info("Using GStreamer audio-only backend for on-device wireless version (--no-camera)")
+                robot = ReachyMini(media_backend="gstreamer_no_video")
+            else:
+                logger.info("Using GStreamer backend for on-device wireless version")
+                robot = ReachyMini(media_backend="gstreamer")
         else:
-            logger.info("Using default backend for lite version")
-            robot = ReachyMini(media_backend="default")
+            if args.no_camera:
+                logger.info("Using default audio-only backend for lite version (--no-camera)")
+                robot = ReachyMini(media_backend="default_no_video")
+            else:
+                logger.info("Using default backend for lite version")
+                robot = ReachyMini(media_backend="default")
 
     # Check if running in simulation mode without --gradio
     if robot.client.get_status()["simulation_enabled"] and not args.gradio:
@@ -109,7 +146,16 @@ def run(
     )
     logger.debug(f"Chatbot avatar images: {chatbot.avatar_images}")
 
-    handler = OpenaiRealtimeHandler(deps, gradio_mode=args.gradio, instance_path=instance_path)
+    # Select provider: CLI flag takes precedence, then env var, then default to openai
+    provider = args.provider if args.provider else config.API_PROVIDER
+    logger.info(f"Using LLM provider: {provider}")
+
+    if provider == "gemini":
+        from reachy_mini_conversation_app.gemini_realtime import GeminiRealtimeHandler
+        handler = GeminiRealtimeHandler(deps, gradio_mode=args.gradio, instance_path=instance_path)
+    else:
+        from reachy_mini_conversation_app.openai_realtime import OpenaiRealtimeHandler
+        handler = OpenaiRealtimeHandler(deps, gradio_mode=args.gradio, instance_path=instance_path)
 
     stream_manager: gr.Blocks | LocalStream | None = None
 

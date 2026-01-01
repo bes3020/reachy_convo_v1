@@ -337,8 +337,11 @@ class LocalStream:
             except Exception:
                 pass
 
-        # If key is still missing, try to download one from HuggingFace
-        if not (config.OPENAI_API_KEY and str(config.OPENAI_API_KEY).strip()):
+        # Check which provider we're using
+        is_gemini = config.API_PROVIDER == "gemini"
+
+        # If key is still missing, try to download one from HuggingFace (OpenAI only)
+        if not is_gemini and not (config.OPENAI_API_KEY and str(config.OPENAI_API_KEY).strip()):
             logger.info("OPENAI_API_KEY not set, attempting to download from HuggingFace...")
             try:
                 from gradio_client import Client
@@ -355,13 +358,25 @@ class LocalStream:
         # (do this AFTER loading/downloading the key so status endpoint sees the right value)
         self._init_settings_ui_if_needed()
 
+        # Check for required API key based on provider
+        if is_gemini:
+            has_key = config.GEMINI_API_KEY and str(config.GEMINI_API_KEY).strip()
+            key_name = "GEMINI_API_KEY"
+        else:
+            has_key = config.OPENAI_API_KEY and str(config.OPENAI_API_KEY).strip()
+            key_name = "OPENAI_API_KEY"
+
         # If key is still missing -> wait until provided via the settings UI
-        if not (config.OPENAI_API_KEY and str(config.OPENAI_API_KEY).strip()):
-            logger.warning("OPENAI_API_KEY not found. Open the app settings page to enter it.")
+        if not has_key:
+            logger.warning(f"{key_name} not found. Open the app settings page to enter it.")
             # Poll until the key becomes available (set via the settings UI)
             try:
-                while not (config.OPENAI_API_KEY and str(config.OPENAI_API_KEY).strip()):
+                while not has_key:
                     time.sleep(0.2)
+                    if is_gemini:
+                        has_key = config.GEMINI_API_KEY and str(config.GEMINI_API_KEY).strip()
+                    else:
+                        has_key = config.OPENAI_API_KEY and str(config.OPENAI_API_KEY).strip()
             except KeyboardInterrupt:
                 logger.info("Interrupted while waiting for API key.")
                 return
@@ -445,16 +460,19 @@ class LocalStream:
     async def record_loop(self) -> None:
         """Read mic frames from the recorder and forward them to the handler."""
         input_sample_rate = self._robot.media.get_input_audio_samplerate()
-        logger.debug(f"Audio recording started at {input_sample_rate} Hz")
+        logger.info(f"Audio recording started at {input_sample_rate} Hz, backend={self._robot.media.backend}")
 
+        frame_count = 0
         while not self._stop_event.is_set():
             audio_frame = self._robot.media.get_audio_sample()
             if audio_frame is not None:
+                frame_count += 1
                 await self.handler.receive((input_sample_rate, audio_frame))
             await asyncio.sleep(0)  # avoid busy loop
 
     async def play_loop(self) -> None:
         """Fetch outputs from the handler: log text and play audio frames."""
+        play_frame_count = 0
         while not self._stop_event.is_set():
             handler_output = await self.handler.emit()
 
@@ -471,6 +489,11 @@ class LocalStream:
             elif isinstance(handler_output, tuple):
                 input_sample_rate, audio_data = handler_output
                 output_sample_rate = self._robot.media.get_output_audio_samplerate()
+
+                play_frame_count += 1
+                if play_frame_count == 1:
+                    # Log only first playback frame to confirm audio output is working
+                    logger.info(f"Playback started: in_rate={input_sample_rate}Hz, out_rate={output_sample_rate}Hz")
 
                 # Reshape if needed
                 if audio_data.ndim == 2:
@@ -493,7 +516,6 @@ class LocalStream:
 
                 self._robot.media.push_audio_sample(audio_frame)
 
-            else:
-                logger.debug("Ignoring output type=%s", type(handler_output).__name__)
+            # Silently ignore None or other output types
 
             await asyncio.sleep(0)  # yield to event loop

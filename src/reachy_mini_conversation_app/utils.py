@@ -11,6 +11,12 @@ def parse_args() -> Tuple[argparse.Namespace, list]:  # type: ignore
     """Parse command line arguments."""
     parser = argparse.ArgumentParser("Reachy Mini Conversation App")
     parser.add_argument(
+        "--provider",
+        choices=["openai", "gemini"],
+        default=None,
+        help="LLM provider for realtime conversation (default: from API_PROVIDER env or 'openai')",
+    )
+    parser.add_argument(
         "--head-tracker",
         choices=["yolo", "mediapipe", None],
         default=None,
@@ -36,6 +42,12 @@ def parse_args() -> Tuple[argparse.Namespace, list]:  # type: ignore
         default=False,
         action="store_true",
         help="Use when conversation app is running on the same device as Reachy Mini daemon",
+    )
+    parser.add_argument(
+        "--use-gstreamer",
+        default=False,
+        action="store_true",
+        help="Use GStreamer backend for audio (requires GStreamer installed on your computer)",
     )
     return parser.parse_known_args()
 
@@ -107,4 +119,9 @@ def setup_logger(debug: bool) -> logging.Logger:
         logging.getLogger("aiortc").setLevel(logging.ERROR)
         logging.getLogger("fastrtc").setLevel(logging.ERROR)
         logging.getLogger("aioice").setLevel(logging.WARNING)
+
+    # Suppress spammy reachy_mini media warnings when media is not initialized
+    # This only suppresses the media_manager, not other reachy_mini debug logs
+    logging.getLogger("reachy_mini.media.media_manager").setLevel(logging.CRITICAL)
+
     return logger

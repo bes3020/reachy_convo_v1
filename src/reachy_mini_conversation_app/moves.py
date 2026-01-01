@@ -806,7 +806,7 @@ class MovementManager:
 
         loop_count = 0
         prev_loop_start = self._now()
-        print_interval_loops = max(1, int(self.target_frequency * 2))
+        print_interval_loops = max(1, int(self.target_frequency * 30))  # Log every 30 seconds
         freq_stats = self._freq_stats
 
         while not self._stop_event.is_set():
